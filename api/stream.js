@@ -30,7 +30,7 @@ function isAllowedRequest(req) {
 }
 
 function resolveTargetUrl(req) {
-  const host = (req.query.host || "storage.animekita.org").toLowerCase();
+  const host = (req.query.host || "storage.animekita.org/ngentot").toLowerCase();
   const rawPath = (req.query.path || "").replace(/^\/+/, "");
 
   if (!ALLOWED_HOSTS.has(host)) return null;
