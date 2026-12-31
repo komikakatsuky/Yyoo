@@ -38,22 +38,50 @@ function detectContentType(rawPath, upstreamType) {
   return upstreamType || "video/mp4";
 }
 
+function resolveRelativePath(baseDir, target) {
+  const cleanTarget = target.trim().replace(/^\/+/, "");
+  const parts = `${baseDir}${cleanTarget}`.split("/");
+  const stack = [];
+
+  for (const part of parts) {
+    if (!part || part === ".") continue;
+    if (part === "..") {
+      stack.pop();
+    } else {
+      stack.push(part);
+    }
+  }
+
+  return stack.join("/");
+}
+
 function rewritePlaylist(text, baseDir) {
-  return text
-    .split(/\r?\n/)
-    .map((line) => {
-      const trimmed = line.trim();
-      if (!trimmed || trimmed.startsWith("#")) return line;
+  const rewrittenLines = text.split(/\r?\n/).map((line) => {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith("#")) return line;
+    if (/^https?:\/\//i.test(trimmed)) return line;
 
-      // Resolusi path relatif terhadap folder m3u8 (mis. hls/2/)
-      const resolvedPath = /^https?:\/\//i.test(trimmed)
-        ? null
-        : `${baseDir}${trimmed.replace(/^\/+/, "")}`;
+    const resolvedPath = resolveRelativePath(baseDir, trimmed);
+    if (!resolvedPath || !SAFE_PATH_REGEX.test(resolvedPath)) return line;
 
-      if (!resolvedPath) return line;
-      return `/api/stream?path=${encodeURIComponent(resolvedPath)}`;
-    })
-    .join("\n");
+    return `/api/stream?path=${encodeURIComponent(resolvedPath)}`;
+  });
+
+  return rewrittenLines.join("\n").replace(/URI="([^"]+)"/gi, (_, uri) => {
+    if (/^https?:\/\//i.test(uri)) return `URI="${uri}"`;
+
+    const resolvedUri = resolveRelativePath(baseDir, uri);
+    if (!resolvedUri) return `URI="${uri}"`;
+
+    return `URI="/api/stream?path=${encodeURIComponent(resolvedUri)}"`;
+  });
+}
+
+function setCorsHeaders(res, corsOrigin) {
+  res.setHeader("Access-Control-Allow-Origin", corsOrigin);
+  res.setHeader("Access-Control-Allow-Methods", "GET, HEAD, OPTIONS");
+  res.setHeader("Access-Control-Allow-Headers", "Range, Content-Type");
+  res.setHeader("Vary", "Origin, Referer");
 }
 
 export default async function handler(req, res) {
@@ -61,10 +89,7 @@ export default async function handler(req, res) {
 
   if (req.method === "OPTIONS") {
     if (!check.ok) return res.status(403).end();
-    res.setHeader("Access-Control-Allow-Origin", check.corsOrigin);
-    res.setHeader("Access-Control-Allow-Methods", "GET, HEAD, OPTIONS");
-    res.setHeader("Access-Control-Allow-Headers", "Range, Content-Type");
-    res.setHeader("Vary", "Origin, Referer");
+    setCorsHeaders(res, check.corsOrigin);
     return res.status(204).end();
   }
 
@@ -72,20 +97,24 @@ export default async function handler(req, res) {
     return res.status(403).json({ error: "Forbidden: zoeihua & zoeinime only" });
   }
 
-  const rawPath = String(req.query.path || "").replace(/^\/+/, "");
-  if (!rawPath || rawPath.includes("..") || !SAFE_PATH_REGEX.test(rawPath)) {
+  const rawPath = String(req.query.path || "")
+    .replace(/^\/+/, "")
+    .replace(/\\/g, "/");
+
+  if (!rawPath || rawPath.split("/").includes("..") || !SAFE_PATH_REGEX.test(rawPath)) {
     return res.status(400).json({ error: "Invalid or disallowed video path" });
   }
 
   const host = resolveHost(rawPath);
   const targetUrl = `https://${host}/${rawPath}`;
+  const isPlaylist = rawPath.toLowerCase().endsWith(".m3u8");
 
   const headers = {
     "User-Agent": "Mozilla/5.0",
     "Referer": `https://${host}/`
   };
 
-  if (req.headers.range && !rawPath.toLowerCase().endsWith(".m3u8")) {
+  if (req.headers.range && !isPlaylist) {
     headers.Range = req.headers.range;
   }
 
@@ -93,24 +122,27 @@ export default async function handler(req, res) {
     const upstream = await fetch(targetUrl, { headers });
 
     res.status(upstream.status);
-    res.setHeader("Access-Control-Allow-Origin", check.corsOrigin);
-    res.setHeader("Access-Control-Allow-Methods", "GET, HEAD, OPTIONS");
-    res.setHeader("Access-Control-Allow-Headers", "Range, Content-Type");
-    res.setHeader("Vary", "Origin, Referer");
+    setCorsHeaders(res, check.corsOrigin);
     res.setHeader("Accept-Ranges", upstream.headers.get("accept-ranges") || "bytes");
     res.setHeader("Content-Type", detectContentType(rawPath, upstream.headers.get("content-type")));
 
-    if (req.method === "HEAD") return res.end();
-    if (!upstream.body) return res.status(502).end("Empty upstream body");
+    if (req.method === "HEAD") {
+      return res.end();
+    }
 
-    // Jika .m3u8, rewrite segmen relatif ke /api/stream?path=...
-    if (rawPath.toLowerCase().endsWith(".m3u8")) {
+    if (!upstream.body) {
+      return res.status(502).end("Empty upstream body");
+    }
+
+    if (isPlaylist) {
       const text = await upstream.text();
       const baseDir = rawPath.includes("/")
         ? rawPath.slice(0, rawPath.lastIndexOf("/") + 1)
         : "";
+      const rewritten = rewritePlaylist(text, baseDir);
+
       res.setHeader("Cache-Control", "public, max-age=15, s-maxage=30");
-      return res.send(rewritePlaylist(text, baseDir));
+      return res.end(rewritten);
     }
 
     const contentLength = upstream.headers.get("content-length");
@@ -125,8 +157,11 @@ export default async function handler(req, res) {
       if (done) break;
       res.write(value);
     }
-    res.end();
+    return res.end();
   } catch (err) {
-    res.status(500).json({ error: "Failed to proxy video", details: err.message });
+    return res.status(500).json({
+      error: "Failed to proxy video",
+      details: err.message
+    });
   }
 }
