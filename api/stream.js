@@ -1,5 +1,5 @@
 const ALLOWED_HOSTS = new Set([
-  "storage.animekita.org/ngentot"
+  "storage.animekita.org"
 ]);
 
 const ALLOWED_ORIGINS = new Set([
@@ -30,7 +30,7 @@ function isAllowedRequest(req) {
 }
 
 function resolveTargetUrl(req) {
-  const host = (req.query.host || "storage.animekita.org/ngentot").toLowerCase();
+  const host = (req.query.host || "storage.animekita.org").toLowerCase();
   const rawPath = (req.query.path || "").replace(/^\/+/, "");
 
   if (!ALLOWED_HOSTS.has(host)) return null;
