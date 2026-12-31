@@ -1,7 +1,3 @@
-const ALLOWED_HOSTS = new Set([
-  "storage.animekita.org", "animeku.tv"
-]);
-
 const ALLOWED_ORIGINS = new Set([
   "https://zoeihua.blogspot.com",
   "https://www.zoeihua.blogspot.com",
@@ -9,7 +5,6 @@ const ALLOWED_ORIGINS = new Set([
   "https://www.zoeinime.blogspot.com"
 ]);
 
-// Izinkan hanya path MP4 yang aman (hindari ../ atau query aneh)
 const SAFE_PATH_REGEX = /^[a-zA-Z0-9._/-]+\.mp4$/i;
 
 function isAllowedRequest(req) {
@@ -30,13 +25,16 @@ function isAllowedRequest(req) {
 }
 
 function resolveTargetUrl(req) {
-  const host = (req.query.host || "storage.animekita.org").toLowerCase();
   const rawPath = (req.query.path || "").replace(/^\/+/, "");
 
-  if (!ALLOWED_HOSTS.has(host)) return null;
   if (!rawPath || rawPath.includes("..") || !SAFE_PATH_REGEX.test(rawPath)) {
     return null;
   }
+
+  // Aturan otomatis: path yang diawali "video/" ke animeku.tv, selain itu ke storage.animekita.org
+  const host = rawPath.startsWith("video/")
+    ? "animeku.tv"
+    : "storage.animekita.org";
 
   return `https://${host}/${rawPath}`;
 }
