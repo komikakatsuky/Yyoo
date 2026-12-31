@@ -1,5 +1,5 @@
 const ALLOWED_HOSTS = new Set([
-  "storage.animekita.org"
+  "storage.animekita.org/ngentot"
 ]);
 
 const ALLOWED_ORIGINS = new Set([
