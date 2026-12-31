@@ -54,7 +54,7 @@ export default async function handler(req, res) {
   }
 
   if (!check.ok) {
-    return res.status(403).json({ error: "Forbidden: zoeihua & zoeinime only" });
+    return res.status(403).json({ error: "Hanya Di web https://zoeihua.blogspot.com/" });
   }
 
   const targetUrl = resolveTargetUrl(req);
