@@ -1,5 +1,6 @@
 const ALLOWED_HOSTS = new Set([
-  "storage.animekita.org"
+  "storage.animekita.org",
+  "archive.org"
 ]);
 
 const ALLOWED_ORIGINS = new Set([
