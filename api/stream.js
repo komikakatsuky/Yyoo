@@ -9,8 +9,8 @@ const ALLOWED_ORIGINS = new Set([
   "https://www.zoeinime.blogspot.com"
 ]);
 
-// Izinkan hanya path MP4 yang aman (hindari ../ atau query aneh)
-const SAFE_PATH_REGEX = /^[a-zA-Z0-9._/-]+\.mp4$/i;
+// Izinkan huruf, angka, spasi, ._/-, serta %XX untuk URL-encoded path
+const SAFE_PATH_REGEX = /^[a-zA-Z0-9 ._%/-]+\.mp4$/i;
 
 function isAllowedRequest(req) {
   const origin = req.headers.origin || "";
@@ -30,15 +30,36 @@ function isAllowedRequest(req) {
 }
 
 function resolveTargetUrl(req) {
-  const host = (req.query.host || "storage.animekita.org").toLowerCase();
-  const rawPath = (req.query.path || "").replace(/^\/+/, "");
+  const host = String(req.query.host || "storage.animekita.org").toLowerCase();
+  const rawPath = String(req.query.path || "").replace(/^\/+/, "");
 
   if (!ALLOWED_HOSTS.has(host)) return null;
-  if (!rawPath || rawPath.includes("..") || !SAFE_PATH_REGEX.test(rawPath)) {
+
+  let decodedPath;
+  try {
+    decodedPath = decodeURIComponent(rawPath);
+  } catch {
     return null;
   }
 
-  return `https://${host}/${rawPath}`;
+  if (
+    !rawPath ||
+    rawPath.includes("..") ||
+    decodedPath.includes("..") ||
+    decodedPath.includes("\\") ||
+    !SAFE_PATH_REGEX.test(rawPath) ||
+    !SAFE_PATH_REGEX.test(decodedPath)
+  ) {
+    return null;
+  }
+
+  // Encode per segmen agar %20 / spasi / karakter khusus valid di URL upstream
+  const encodedPath = decodedPath
+    .split("/")
+    .map((segment) => encodeURIComponent(segment))
+    .join("/");
+
+  return `https://${host}/${encodedPath}`;
 }
 
 export default async function handler(req, res) {
@@ -57,6 +78,10 @@ export default async function handler(req, res) {
     return res.status(403).json({ error: "Hanya Di web https://zoeihua.blogspot.com/" });
   }
 
+  if (!["GET", "HEAD"].includes(req.method)) {
+    return res.status(405).json({ error: "Method not allowed" });
+  }
+
   const targetUrl = resolveTargetUrl(req);
   if (!targetUrl) {
     return res.status(400).json({ error: "Invalid or disallowed video path" });
@@ -72,7 +97,10 @@ export default async function handler(req, res) {
   }
 
   try {
-    const upstream = await fetch(targetUrl, { headers });
+    const upstream = await fetch(targetUrl, {
+      method: req.method === "HEAD" ? "HEAD" : "GET",
+      headers
+    });
 
     res.status(upstream.status);
     res.setHeader("Access-Control-Allow-Origin", check.corsOrigin);
