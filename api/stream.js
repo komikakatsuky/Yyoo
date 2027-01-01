@@ -54,7 +54,6 @@ function resolveTargetUrl(req) {
     return null;
   }
 
-  // Encode per segmen agar %20 / spasi / karakter khusus valid di URL upstream
   const encodedPath = decodedPath
     .split("/")
     .map((segment) => encodeURIComponent(segment))
@@ -63,15 +62,20 @@ function resolveTargetUrl(req) {
   return `https://${host}/${encodedPath}`;
 }
 
+function setCorsHeaders(res, corsOrigin) {
+  res.setHeader("Access-Control-Allow-Origin", corsOrigin);
+  res.setHeader("Access-Control-Allow-Methods", "GET, HEAD, OPTIONS");
+  res.setHeader("Access-Control-Allow-Headers", "Range, Content-Type");
+  res.setHeader("Access-Control-Expose-Headers", "Content-Length, Content-Range, Accept-Ranges");
+  res.setHeader("Vary", "Origin, Referer");
+}
+
 export default async function handler(req, res) {
   const check = isAllowedRequest(req);
 
   if (req.method === "OPTIONS") {
     if (!check.ok) return res.status(403).end();
-    res.setHeader("Access-Control-Allow-Origin", check.corsOrigin);
-    res.setHeader("Access-Control-Allow-Methods", "GET, HEAD, OPTIONS");
-    res.setHeader("Access-Control-Allow-Headers", "Range, Content-Type");
-    res.setHeader("Vary", "Origin, Referer");
+    setCorsHeaders(res, check.corsOrigin);
     return res.status(204).end();
   }
 
@@ -88,10 +92,16 @@ export default async function handler(req, res) {
     return res.status(400).json({ error: "Invalid or disallowed video path" });
   }
 
+  const parsedTarget = new URL(targetUrl);
   const headers = {
-    "User-Agent": "Mozilla/5.0",
-    "Referer": new URL(targetUrl).origin + "/"
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+    "Accept": "*/*"
   };
+
+  // archive.org lebih aman tanpa memaksa Referer host sendiri saat redirect
+  if (parsedTarget.hostname !== "archive.org") {
+    headers.Referer = `${parsedTarget.origin}/`;
+  }
 
   if (req.headers.range) {
     headers.Range = req.headers.range;
@@ -100,14 +110,13 @@ export default async function handler(req, res) {
   try {
     const upstream = await fetch(targetUrl, {
       method: req.method === "HEAD" ? "HEAD" : "GET",
-      headers
+      headers,
+      redirect: "follow"
     });
 
+    setCorsHeaders(res, check.corsOrigin);
     res.status(upstream.status);
-    res.setHeader("Access-Control-Allow-Origin", check.corsOrigin);
-    res.setHeader("Access-Control-Allow-Methods", "GET, HEAD, OPTIONS");
-    res.setHeader("Access-Control-Allow-Headers", "Range, Content-Type");
-    res.setHeader("Vary", "Origin, Referer");
+
     res.setHeader("Accept-Ranges", upstream.headers.get("accept-ranges") || "bytes");
     res.setHeader("Content-Type", upstream.headers.get("content-type") || "video/mp4");
 
@@ -125,10 +134,16 @@ export default async function handler(req, res) {
     while (true) {
       const { done, value } = await reader.read();
       if (done) break;
+      if (res.writableEnded || res.destroyed) break;
       res.write(value);
     }
     res.end();
   } catch (err) {
-    res.status(500).json({ error: "Failed to proxy video", details: err.message });
+    if (!res.headersSent) {
+      setCorsHeaders(res, check.corsOrigin || "https://zoeihua.blogspot.com");
+      res.status(500).json({ error: "Failed to stream video", details: err.message });
+    } else {
+      res.end();
+    }
   }
 }
