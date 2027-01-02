@@ -1,7 +1,12 @@
 const ALLOWED_HOSTS = new Set([
   "storage.animekita.org",
-  "archive.org"
+  "archive.org",
+  "a6.mp4upload.com"
 ]);
+
+const HOST_PORTS = {
+  "a6.mp4upload.com": 183
+};
 
 const ALLOWED_ORIGINS = new Set([
   "https://zoeihua.blogspot.com",
@@ -59,7 +64,10 @@ function resolveTargetUrl(req) {
     .map((segment) => encodeURIComponent(segment))
     .join("/");
 
-  return `https://${host}/${encodedPath}`;
+  const port = HOST_PORTS[host];
+  const authority = port ? `${host}:${port}` : host;
+
+  return `https://${authority}/${encodedPath}`;
 }
 
 function setCorsHeaders(res, corsOrigin) {
