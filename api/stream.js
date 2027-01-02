@@ -1,12 +1,11 @@
 const ALLOWED_HOSTS = new Set([
   "storage.animekita.org",
-  "archive.org",
-  "a6.mp4upload.com"
+  "archive.org"
 ]);
 
-const HOST_PORTS = {
-  "a6.mp4upload.com": 183
-};
+// Cocok untuk a1.mp4upload.com, a3.mp4upload.com, a6.mp4upload.com, dst.
+const MP4UPLOAD_HOST_REGEX = /^a\d+\.mp4upload\.com$/i;
+const DEFAULT_MP4UPLOAD_PORT = 183;
 
 const ALLOWED_ORIGINS = new Set([
   "https://zoeihua.blogspot.com",
@@ -17,6 +16,52 @@ const ALLOWED_ORIGINS = new Set([
 
 // Izinkan huruf, angka, spasi, ._/-, serta %XX untuk URL-encoded path
 const SAFE_PATH_REGEX = /^[a-zA-Z0-9 ._%/-]+\.mp4$/i;
+
+function parseHostAndPort(rawHost) {
+  const value = String(rawHost || "storage.animekita.org").trim().toLowerCase();
+
+  // Tangani format hostname:port jika dikirim lewat query `host`
+  const colonIndex = value.indexOf(":");
+  if (colonIndex === -1) {
+    return { hostname: value, port: null };
+  }
+
+  const hostname = value.slice(0, colonIndex);
+  const portPart = value.slice(colonIndex + 1);
+
+  if (!/^\d{1,5}$/.test(portPart)) {
+    return null;
+  }
+
+  const port = Number(portPart);
+  if (port < 1 || port > 65535) {
+    return null;
+  }
+
+  return { hostname, port };
+}
+
+function isAllowedHost(hostname) {
+  return ALLOWED_HOSTS.has(hostname) || MP4UPLOAD_HOST_REGEX.test(hostname);
+}
+
+function resolveUpstreamPort(hostname, hostPort, req) {
+  const queryPortRaw = String(req.query.port || "").trim();
+  let overridePort = null;
+
+  if (queryPortRaw) {
+    if (!/^\d{1,5}$/.test(queryPortRaw)) return null;
+    overridePort = Number(queryPortRaw);
+    if (overridePort < 1 || overridePort > 65535) return null;
+  }
+
+  if (MP4UPLOAD_HOST_REGEX.test(hostname)) {
+    return overridePort ?? hostPort ?? DEFAULT_MP4UPLOAD_PORT;
+  }
+
+  // Host lain tidak diizinkan pakai port custom kecuali memang eksplisit dan valid
+  return overridePort ?? hostPort ?? null;
+}
 
 function isAllowedRequest(req) {
   const origin = req.headers.origin || "";
@@ -36,10 +81,17 @@ function isAllowedRequest(req) {
 }
 
 function resolveTargetUrl(req) {
-  const host = String(req.query.host || "storage.animekita.org").toLowerCase();
-  const rawPath = String(req.query.path || "").replace(/^\/+/, "");
+  const parsedHost = parseHostAndPort(req.query.host || "storage.animekita.org");
+  if (!parsedHost) return null;
 
-  if (!ALLOWED_HOSTS.has(host)) return null;
+  const { hostname, port: hostPort } = parsedHost;
+  if (!isAllowedHost(hostname)) return null;
+
+  const port = resolveUpstreamPort(hostname, hostPort, req);
+  if (req.query.port && port === null) return null;
+
+  const rawPath = String(req.query.path || "").replace(/^\/+/, "");
+  if (!rawPath) return null;
 
   let decodedPath;
   try {
@@ -49,7 +101,6 @@ function resolveTargetUrl(req) {
   }
 
   if (
-    !rawPath ||
     rawPath.includes("..") ||
     decodedPath.includes("..") ||
     decodedPath.includes("\\") ||
@@ -64,9 +115,7 @@ function resolveTargetUrl(req) {
     .map((segment) => encodeURIComponent(segment))
     .join("/");
 
-  const port = HOST_PORTS[host];
-  const authority = port ? `${host}:${port}` : host;
-
+  const authority = port ? `${hostname}:${port}` : hostname;
   return `https://${authority}/${encodedPath}`;
 }
 
